@@ -190,20 +190,5 @@ The implementation sequence follows the low-level design and prioritises a verif
 - [ ] Implement Android Autofill and the demo login target.
 - [ ] Complete security, integration, and end-to-end tests.
 
-Update this checklist as work is completed; do not mark a milestone complete until its acceptance criteria are met.
-
-## Contributing
-
-This is a course project and the design documents are currently drafts. Before contributing:
-
-1. Read the vision and scope.
-2. Review the SRS and threat model before changing security-sensitive behaviour.
-3. Update the relevant design documents and tests when requirements or protocol behaviour change.
-4. Never commit credentials, private keys, server data keys, pairing codes, real user data, or production secrets.
-5. Do not introduce custom cryptographic primitives or log sensitive values.
-
-For security-sensitive issues, avoid publishing exploit details or secrets in public issue reports. Contact the project maintainer privately.
-
-## License
-
-No licence has been selected yet. Until a licence is added, the default copyright rules apply and reuse is not automatically permitted.
+---
+<p align="center">With ❤️ by Aditya Shankar Nath (25BCE2202)</p>
