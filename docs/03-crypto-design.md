@@ -25,14 +25,14 @@
 
 | Purpose | Primitive | Library |
 |---|---|---|
-| Password hashing and key derivation | Argon2id | libsodium (via a Kotlin binding such as `lazysodium-android`) |
-| Authenticated encryption | AES-256-GCM | Google Tink (`AesGcmJce`) or `javax.crypto` with strict wrappers |
-| Key derivation from high-entropy input | HKDF-SHA-256 (RFC 5869) | Tink or a minimal audited implementation |
+| Password hashing and key derivation | Argon2id | Bouncy Castle (ADR-014) |
+| Authenticated encryption | AES-256-GCM | `javax.crypto` with strict wrappers |
+| Key derivation from high-entropy input | HKDF-SHA-256 (RFC 5869) | Bouncy Castle |
 | Key agreement (delegate wrapping) | ECDH on P-256 | Android Keystore (`PURPOSE_AGREE_KEY`) |
 | Signatures (challenges, file signing) | ECDSA P-256 with SHA-256 | Android Keystore |
 | Hashing | SHA-256 | JCA |
 | Keyed hashing (pairing code at rest) | HMAC-SHA-256 | JCA |
-| Randomness | `SecureRandom` (Android) / `randombytes_buf` (libsodium) | Platform |
+| Randomness | `SecureRandom` | Platform |
 
 ## 3. Key Algorithm Decision: P-256 instead of X25519
 
@@ -348,7 +348,7 @@ Target: at least 90% line coverage for the crypto module (NFR-031).
 
 | # | Issue | Resolve by |
 |---|---|---|
-| CD-1 | Library choice: Tink only, or libsodium plus Tink. Libsodium is needed for Argon2id on-device. Confirm the binding is maintained. | Week 2 spike |
+| CD-1 | ~~Library choice.~~ **Resolved:** Bouncy Castle and JCA (ADR-014). | Closed |
 | CD-2 | Re-binding by re-export rotates all keys, which is clean but means the delegate needs a new file. Is that acceptable for the MVP? | HLD review |
 | CD-3 | Should the owner be able to keep per-file `authority_share` copies for backup? Currently no. | HLD review |
 | CD-4 | ~~Embed the owner's signing key in the file?~~ **Resolved:** embedded for display only; trust anchor is the Authority's registered key (`04-identity-format.md`, section 4.2). | Closed |

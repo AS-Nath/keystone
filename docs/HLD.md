@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Document ID | KS-DOC-HLD |
-| Version | 0.2 (draft) |
+| Version | 0.3 (draft) |
 | Status | Draft for review |
 | Depends on | `docs/01-SRS.md` (v0.2), `docs/02-threat-model.md`, `docs/03-crypto-design.md`, `docs/04-identity-format.md` |
 | Resolves | SRS OI-2; threat model TM-2 |
@@ -193,7 +193,7 @@ sequenceDiagram
     App->>Core: build file (split key, encrypt, wrap, sign)
     App->>AU: create delegation (encrypted authority share, pairing hash, policy)
     AU-->>App: delegation id (pending)
-    App->>O: file saved; pairing code shown
+    App->>O: file saved, pairing code shown
 ```
 
 ### 6.2 Delegate redeems and uses a file
@@ -368,18 +368,19 @@ Full contract in `docs/api/openapi.yaml`. All endpoints are versioned under `/v1
 
 | Endpoint | Caller | Purpose | Requirements |
 |---|---|---|---|
-| `POST /v1/accounts` | Any | Register account | FR-001 |
-| `POST /v1/devices` | Authenticated | Register device public keys | FR-002, FR-003 |
-| `POST /v1/auth/challenge`, `POST /v1/auth/token` | Device | Device-key challenge to session token | FR-004 |
+| `POST /v1/accounts` | Any | Register account; returns a bootstrap token | FR-001 |
+| `POST /v1/auth/login` | Any | Password login that yields a bootstrap token, for registering a device | FR-004 |
+| `POST /v1/devices` | Bootstrap token | Register device public keys; optional `replacesDeviceId` | FR-002, FR-003, FR-073 |
+| `GET /v1/devices`, `DELETE /v1/devices/{id}` | Authenticated | List and deregister devices | FR-005 |
+| `POST /v1/auth/challenge`, `POST /v1/auth/token` | Device | Single-use challenge (purposes `auth`, `unlock`, `op`), then signed response to session token | FR-004, SEC-009 |
 | `GET /v1/accounts/lookup?email=` | Owner | Find delegate and device fingerprint | UC-06 |
 | `POST /v1/delegations` | Owner | Create delegation with encrypted share and pairing hash | FR-030, FR-031 |
 | `POST /v1/delegations/{id}/redeem` | Delegate | Present pairing code | FR-071, FR-072 |
-| `GET /v1/delegations/{id}` | Owner or delegate | Read state and file cross-check data | UC-09 |
+| `GET /v1/delegations`, `GET /v1/delegations/{id}` | Owner or delegate | List; read state and file cross-check data, including the owner's registered signing key | UC-09, SEC-019 |
 | `POST /v1/delegations/{id}/revoke` | Owner | Kill switch (signed) | FR-034, FR-036, FR-037 |
 | `POST /v1/revoke-all` | Owner | Revoke every delegation | FR-035 |
-| `POST /v1/unlock/challenge` | Delegate | Request a single-use challenge | SEC-009 |
 | `POST /v1/unlock` | Delegate | Signed response; receive share | FR-042, SEC-018 |
-| `POST /v1/audit/events` | Delegate | Report autofill events | FR-051 |
+| `POST /v1/audit/events` | Delegate | Report queued autofill events in a batch | FR-051 |
 | `GET /v1/audit` | Owner | Query audit log | FR-052 |
 | `DELETE /v1/accounts/me` | Owner | Delete account and data | NFR-041 |
 
@@ -455,7 +456,7 @@ flowchart LR
 | App architecture | MVVM + clean layering, unidirectional state | Testable, matches NFR-032 | MVI (heavier) |
 | DI | Hilt | Standard, compile-time validation | Koin |
 | Local DB | Room | Typed, migrations, well supported | SQLCipher (adds dependency; field-level encryption already covers the need) |
-| Crypto | libsodium (Argon2id), Tink or JCA (AES-GCM, HKDF), Android Keystore (EC) | Vetted libraries only (SEC-016) | Hand-rolled primitives (rejected) |
+| Crypto | Bouncy Castle (Argon2id, HKDF), JCA (AES-GCM), Android Keystore (EC) | Vetted libraries only (SEC-016) | Hand-rolled primitives (rejected) |
 | Backend | Ktor (Kotlin) | Shares `core-crypto` and DTO models with the app; lightweight | Node/Express (no code sharing); Spring Boot (heavier) |
 | Database | PostgreSQL | Transactions for atomic revocation (NFR-012); robust | SQLite (acceptable for tests only) |
 | Data access | Exposed or jOOQ | Typed SQL, simple migrations (Flyway) | Raw JDBC |
@@ -530,7 +531,7 @@ The requirement-to-test matrix is built in `docs/05-test-plan.md`.
 | ID | Risk | Mitigation |
 |---|---|---|
 | AR-1 | Autofill unreliable in browsers | Week-2 spike; fallback to a native demo app |
-| AR-2 | Libsodium binding unmaintained or hard to build | Spike (CD-1). Fallback: a pure-Kotlin/JVM Argon2 implementation with test vectors, or Bouncy Castle Argon2 |
+| AR-2 | Bouncy Castle Argon2 too slow on low-end phones | Benchmark on a real device (CD-5). The `PasswordKdf` interface allows a native replacement |
 | AR-3 | Keystone ECDH behaves differently across OEMs | Test on at least two physical devices; keep the key-agreement interface abstract |
 | AR-4 | Scope growth | Stretch items remain behind interfaces (`ApprovalStrategy`, `NotificationChannel`) and are not started until the MVP demo works |
 | AR-5 | Race between revoke and unlock | Transactional compare-and-set on delegation state; test with concurrent requests |

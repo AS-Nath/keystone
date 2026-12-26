@@ -215,7 +215,7 @@ Keystone cannot guarantee the following, and does not claim to:
 4. The Authority's server-side encryption key is stored separately from its database (in the prototype: environment secret; in production: a KMS).
 5. TLS is correctly deployed and certificate validation is not disabled.
 6. The pairing code is shared through a channel other than the one used to send the file.
-7. Cryptographic libraries (libsodium, Android Keystore, Tink) are correct.
+7. Cryptographic libraries (Bouncy Castle, JCA, Android Keystore) are correct.
 
 ## 11. Impact on Other Documents
 

@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Document ID | KS-DOC-LLD |
-| Version | 0.1 (draft) |
+| Version | 0.2 (draft) |
 | Status | Draft for review |
 | Depends on | `HLD.md`, `docs/01-SRS.md` (v0.3), `docs/03-crypto-design.md`, `docs/04-identity-format.md` |
 | Feeds | Implementation, `docs/api/openapi.yaml`, `docs/05-test-plan.md` |
@@ -52,9 +52,7 @@ keystone/
 ├── backend/
 │   └── authority/
 ├── demo-site/
-├── docs/
-├── HLD.md
-└── LLD.md
+└── docs/                               # includes HLD.md and LLD.md
 ```
 
 `core/protocol` is an addition to the HLD. It holds the API DTOs and the canonical strings that are signed, so client and server cannot drift apart.
@@ -63,7 +61,7 @@ keystone/
 
 | Module | May depend on |
 |---|---|
-| `core/crypto` | JDK, libsodium binding, Tink |
+| `core/crypto` | JDK, Bouncy Castle (`bcprov`) |
 | `core/identity-format` | `core/crypto` (types only), JDK |
 | `core/protocol` | `core/crypto` (types only), kotlinx.serialization |
 | `android/core-security` | `core/crypto`, AndroidX Biometric |
@@ -86,7 +84,7 @@ package dev.keystone.crypto
 /** Owns a byte array that is zeroed on close. toString() never reveals content. */
 class SecretBytes private constructor(private val bytes: ByteArray) : AutoCloseable {
     val size: Int get() = bytes.size
-    fun <R> use(block: (ByteArray) -> R): R   // gives access for the duration of block only
+    fun <R> withBytes(block: (ByteArray) -> R): R   // gives access for the duration of block only
     fun copy(): SecretBytes                    // independent copy, caller must close
     override fun close()                       // fills with zeros, marks closed
     override fun toString() = "SecretBytes(***)"
@@ -97,13 +95,16 @@ class SecretBytes private constructor(private val bytes: ByteArray) : AutoClosea
 }
 ```
 
+`use { }` is left to Kotlin's `AutoCloseable` extension, so it closes the instance as expected. A member named `use` would shadow it and leave secrets open.
+
 Rules: accessing a closed instance throws `IllegalStateException`. `equals` is not overridden (compare with `constantTimeEquals`).
 
 ### 3.2 Primitives
 
 ```kotlin
 data class Argon2idParams(val memoryKiB: Int, val iterations: Int, val parallelism: Int) {
-    init { require(memoryKiB >= 32 * 1024 && iterations >= 2 && parallelism >= 1) } // floor, 03 s4.2
+    // floor (03 s4.2) and ceiling (stops an edited header exhausting the device)
+    init { require(memoryKiB in 32 * 1024..512 * 1024 && iterations in 2..64 && parallelism in 1..4) }
     companion object { val DEFAULT = Argon2idParams(64 * 1024, 3, 1) }
 }
 
@@ -234,11 +235,11 @@ class VaultCrypto(kdf: PasswordKdf, aead: Aead, rng: SecureRandom) {
 ### 3.7 Errors
 
 ```kotlin
-sealed class CryptoError : Exception() {
-    object AuthenticationFailed : CryptoError()
-    object InvalidKeyMaterial : CryptoError()
-    object InvalidParameters : CryptoError()
-    object RngFailure : CryptoError()
+sealed class CryptoError : Exception() {   // classes, so each throw has its own stack trace
+    class AuthenticationFailed : CryptoError()
+    class InvalidKeyMaterial : CryptoError()
+    class InvalidParameters : CryptoError()
+    class RngFailure(cause: Throwable) : CryptoError()
 }
 ```
 
@@ -399,8 +400,12 @@ Three kinds of signed message exist. Each is built by one function in `core/prot
 
 ```kotlin
 @Serializable class RegisterAccountRequest(val email: String, val password: String)
-@Serializable class RegisterDeviceRequest(val signPub: String, val agreePub: String)
-@Serializable class ChallengeRequest(val purpose: String, val delegationId: String? = null)
+@Serializable class RegisterDeviceRequest(val signPub: String, val agreePub: String,
+    val replacesDeviceId: String? = null)   // declares a replacement device (FR-073)
+@Serializable class LoginRequest(val email: String, val password: String)
+@Serializable class BootstrapSession(val accountId: String, val accessToken: String, val expiresInSeconds: Int)
+@Serializable class ChallengeRequest(val purpose: String, val deviceId: String? = null,
+    val delegationId: String? = null)   // deviceId required for purpose=auth; delegationId for purpose=unlock
 @Serializable class ChallengeResponse(val challenge: String, val expiresInSeconds: Int)
 @Serializable class TokenRequest(val deviceId: String, val challenge: String, val signature: String)
 @Serializable class TokenResponse(val accessToken: String, val expiresInSeconds: Int)
@@ -1025,7 +1030,7 @@ Steps 1 to 4 can be completed and demonstrated with **no Android code at all**: 
 
 ## 17. Additions and Corrections Raised by this Document
 
-All seven items below have been folded back into the earlier documents (HLD v0.2, SRS v0.4, threat model v0.2, crypto design v0.2).
+Items L-1 to L-7 have been folded back into the earlier documents (HLD v0.2, SRS v0.4, threat model v0.2, crypto design v0.2). Items L-8 to L-11 came from writing the OpenAPI specification; the HLD, LLD, and crypto design are updated.
 
 | # | Change | Document |
 |---|---|---|
@@ -1036,6 +1041,10 @@ All seven items below have been folded back into the earlier documents (HLD v0.2
 | L-5 | Refreshes within TTL do not consume `use_limit`. ADR-013 | `01-SRS.md` FR-038 clarification |
 | L-6 | Exceeding pairing attempts moves the delegation to `revoked` (no separate locked state) | `docs/02-threat-model.md`, FR-072 wording |
 | L-7 | Replacement-device flag on device registration | `01-SRS.md` FR-073 |
+| L-8 | `POST /auth/login` and a bootstrap token (scope `device_registration`) so a user with no registered device can register one | `HLD.md` section 9 (done), OpenAPI |
+| L-9 | `GET /delegations/{id}` returns the owner's registered signing key; `GET /delegations` lists by role | `HLD.md` section 9 (done), OpenAPI |
+| L-10 | Audit events uploaded in batches (`events` array, client-generated ids for idempotency) | OpenAPI |
+| L-11 | Device fingerprint defined as the first 16 bytes of SHA-256(`signPub` followed by `agreePub`), grouped as eight hex quads | OpenAPI (`Fingerprint`), `docs/03-crypto-design.md` |
 
 ## 18. Open Issues
 
