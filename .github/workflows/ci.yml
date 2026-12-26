@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secrets-scan:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  build:
+    name: Build and test (JVM and Android unit tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Detect Gradle build
+        id: gradle
+        run: |
+          if [ -f gradlew ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; fi
+      - name: Set up JDK 17
+        if: steps.gradle.outputs.present == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Set up Gradle
+        if: steps.gradle.outputs.present == 'true'
+        uses: gradle/actions/setup-gradle@v4
+      - name: Build, lint, and test
+        if: steps.gradle.outputs.present == 'true'
+        run: ./gradlew build check --stacktrace
+      - name: Upload reports
+        if: always() && steps.gradle.outputs.present == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: reports
+          path: |
+            **/build/reports/
+            **/build/test-results/
+      - name: Note when there is no build yet
+        if: steps.gradle.outputs.present != 'true'
+        run: echo "No Gradle build yet. This job will start running tests once gradlew is committed."
+
+# Planned additions as the code lands (see docs/05-test-plan.md, section 13):
+#   - backend integration tests against a PostgreSQL service container
+#   - coverage gate (core/crypto at least 90 percent, overall at least 70 percent)
+#   - traceability check (Gradle task comparing @Verifies annotations with the SRS)
+#   - nightly: 1-hour parser fuzz run and instrumented tests on an emulator

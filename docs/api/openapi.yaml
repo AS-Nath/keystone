@@ -1,0 +1,908 @@
+openapi: 3.0.3
+info:
+  title: Keystone Authority API
+  version: 1.0.0-draft.1
+  description: |
+    HTTP API of the Keystone Authority, the backend that holds delegation policy and one of the two key
+    shares of every `.identity` file. **It never receives credentials, the vault key, the file share, or the
+    full file key.**
+
+    Specification status: draft, aligned with `HLD.md` section 9 and `LLD.md` sections 6 and 12.
+
+    ## Conventions
+
+    * All paths are under `/v1`. JSON over HTTPS only (TLS 1.2 or later).
+    * Binary values are **Base64url without padding**. Lengths are given in the schema descriptions.
+    * Identifiers are UUIDs in lowercase hyphenated form. Timestamps are RFC 3339 in UTC.
+    * Expiry, challenge lifetime, and rate limiting use the **server clock** only.
+
+    ## Authentication
+
+    1. **Bootstrap token.** `POST /accounts` and `POST /auth/login` return a short-lived token with scope
+       `device_registration`. It is accepted only by `POST /devices`.
+    2. **Device session.** A registered device obtains a session token by signing a server challenge with its
+       Android Keystore signing key (`POST /auth/challenge` then `POST /auth/token`).
+
+    ## Signed operations
+
+    Operations marked **signed** also require the headers `X-KS-Challenge` and `X-KS-Signature`. The challenge is
+    single-use and issued with `purpose = op`. The signature is ECDSA P-256 / SHA-256 (IEEE P1363, 64 bytes)
+    over
+
+    ```
+    "keystone/v1/op" || challenge(32) || device_id(16)
+      || u8(len(method)) || method || u16(len(path)) || path || SHA-256(body)
+    ```
+
+    where `method` is upper case, `path` is the request path including `/v1` and without query string, and `body`
+    is the exact request body bytes (empty for no body). A stolen session token alone cannot perform a signed
+    operation, and a captured request cannot be replayed.
+
+    ## Uniform denial
+
+    Every unlock failure (revoked, expired, suspended, pending, unknown delegation, wrong device, replayed or
+    expired challenge, bad signature, use limit reached) returns the **same** status and body (`403`, code
+    `denied`). The specific cause is stored only in the audit log.
+
+    ## Resource ownership
+
+    A caller who has no right to a resource receives `404 not_found`, not `403`, so identifiers cannot be probed.
+  license:
+    name: MIT
+servers:
+  - url: https://authority.example.test/v1
+    description: Demonstration deployment (placeholder host)
+  - url: https://localhost:8443/v1
+    description: Local development
+tags:
+  - name: Accounts
+  - name: Auth
+  - name: Devices
+  - name: Delegations
+  - name: Unlock
+  - name: Audit
+  - name: Operations
+
+paths:
+  /health:
+    get:
+      tags: [Operations]
+      summary: Liveness check
+      security: []
+      responses:
+        '200':
+          description: Service is up
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, enum: [ok] }
+
+  /accounts:
+    post:
+      tags: [Accounts]
+      summary: Register an account
+      description: Creates an account (FR-001). Returns a bootstrap token for registering the first device.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterAccountRequest' }
+      responses:
+        '201':
+          description: Account created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BootstrapSession' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /accounts/lookup:
+    get:
+      tags: [Accounts]
+      summary: Find a delegate by email
+      description: |
+        Returns the identifiers, public keys, and fingerprint of the account's active device so that the owner
+        can wrap a file share to it and confirm the fingerprint out of band (UC-06). Rate limited to limit
+        enumeration. An unknown email returns `404`.
+      parameters:
+        - name: email
+          in: query
+          required: true
+          schema: { type: string, format: email, maxLength: 254 }
+      responses:
+        '200':
+          description: Delegate found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LookupResponse' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /accounts/me:
+    delete:
+      tags: [Accounts]
+      summary: Delete the caller's account and all associated data
+      description: |
+        **Signed.** Deletes the account and cascades to devices, delegations, shares, sessions, and audit
+        events (NFR-041). Delegations in which the account is the owner or the delegate end immediately.
+      parameters:
+        - $ref: '#/components/parameters/ChallengeHeader'
+        - $ref: '#/components/parameters/SignatureHeader'
+      responses:
+        '204': { description: Account deleted }
+        '401': { $ref: '#/components/responses/BadSignature' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Password login for registering a device
+      description: |
+        Used when a user has an account but no registered device on this phone (new install or replacement
+        device). Returns a bootstrap token usable only for `POST /devices`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+      responses:
+        '200':
+          description: Credentials accepted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BootstrapSession' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /auth/challenge:
+    post:
+      tags: [Auth]
+      summary: Obtain a single-use challenge
+      description: |
+        Challenges are 32 random bytes, valid for 60 seconds, and consumed on first use even if verification
+        fails (SEC-009).
+
+        | purpose | Caller | Required fields |
+        |---|---|---|
+        | `auth` | No session | `deviceId` |
+        | `unlock` | Delegate session | `delegationId` |
+        | `op` | Any device session | none |
+      security:
+        - {}
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChallengeRequest' }
+      responses:
+        '200':
+          description: Challenge issued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChallengeResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /auth/token:
+    post:
+      tags: [Auth]
+      summary: Exchange a signed challenge for a device session token
+      description: |
+        The signature is ECDSA P-256 / SHA-256 (P1363) over `"keystone/v1/auth" || challenge(32) || device_id(16)`.
+        Any failure returns `401 unauthenticated`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TokenRequest' }
+      responses:
+        '200':
+          description: Session created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokenResponse' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /devices:
+    post:
+      tags: [Devices]
+      summary: Register a device
+      description: |
+        Binds a device's two public keys (signing and key agreement) to the account (FR-002, FR-003). Requires
+        the bootstrap token. With `replacesDeviceId`, the old device is revoked and every active delegation in
+        which the account is the delegate becomes `suspended` until the owner re-binds it (FR-073, ADR-007).
+        Registering an additional device without `replacesDeviceId` suspends nothing.
+      security:
+        - bootstrapAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterDeviceRequest' }
+      responses:
+        '201':
+          description: Device registered
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeviceView' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    get:
+      tags: [Devices]
+      summary: List the caller's devices
+      responses:
+        '200':
+          description: Devices
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/DeviceView' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+
+  /devices/{deviceId}:
+    delete:
+      tags: [Devices]
+      summary: Deregister a device
+      description: |
+        **Signed.** Revokes the device (FR-005). Delegations bound to it as delegate become `suspended`.
+        Delegations owned by this account are unaffected.
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+        - $ref: '#/components/parameters/ChallengeHeader'
+        - $ref: '#/components/parameters/SignatureHeader'
+      responses:
+        '204': { description: Device revoked }
+        '401': { $ref: '#/components/responses/BadSignature' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /delegations:
+    post:
+      tags: [Delegations]
+      summary: Create a delegation
+      description: |
+        **Signed**, owner only. Atomically creates the delegation in state `pending`, stores the
+        `authorityShare` encrypted at rest, and stores a keyed hash of the pairing code (never the code)
+        (FR-030, FR-031, FR-070, FR-072). The pairing window is 15 minutes.
+
+        The Authority receives `authorityShare` and `pairingCode` in plaintext inside TLS. It never receives
+        the file share, the file key, or any credential (SEC-005, SEC-006).
+      parameters:
+        - $ref: '#/components/parameters/ChallengeHeader'
+        - $ref: '#/components/parameters/SignatureHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateDelegationRequest' }
+      responses:
+        '201':
+          description: Delegation created in state `pending`
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DelegationView' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/BadSignature' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    get:
+      tags: [Delegations]
+      summary: List delegations
+      parameters:
+        - name: role
+          in: query
+          required: true
+          description: '`owner` lists delegations the caller created, `delegate` lists those shared with the caller.'
+          schema: { type: string, enum: [owner, delegate] }
+        - name: state
+          in: query
+          schema: { $ref: '#/components/schemas/DelegationState' }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of delegations
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DelegationPage' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+
+  /delegations/{delegationId}:
+    get:
+      tags: [Delegations]
+      summary: Read a delegation
+      description: |
+        Visible to the owner and the delegate only. Includes the owner's **registered signing public key** so a
+        delegate can verify the file signature at import (SEC-019). The key embedded in the file is display
+        only and must match this value.
+      parameters:
+        - $ref: '#/components/parameters/DelegationId'
+      responses:
+        '200':
+          description: Delegation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DelegationDetail' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /delegations/{delegationId}/redeem:
+    post:
+      tags: [Delegations]
+      summary: Redeem the pairing code (delegate)
+      description: |
+        Moves the delegation from `pending` to `active` when the code is correct, the caller is the intended
+        delegate, and the request comes from the bound device (FR-071). At most 5 attempts are allowed. The
+        **fifth wrong attempt revokes the delegation** and the owner must issue a new file (FR-072).
+        A wrong code and an expired window return the same response.
+      parameters:
+        - $ref: '#/components/parameters/DelegationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RedeemRequest' }
+      responses:
+        '200':
+          description: Delegation is now `active`
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DelegationView' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403':
+          description: Code rejected, window expired, or pairing locked
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              example: { code: denied, message: That code didn't work. }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /delegations/{delegationId}/revoke:
+    post:
+      tags: [Delegations]
+      summary: Revoke a delegation (kill switch)
+      description: |
+        **Signed**, owner only. In one transaction: sets the state to `revoked`, destroys the stored authority
+        share, and writes an audit event (FR-034, FR-037). Idempotent: revoking an already revoked delegation
+        returns `200`. Any unlock after the commit is denied.
+      parameters:
+        - $ref: '#/components/parameters/DelegationId'
+        - $ref: '#/components/parameters/ChallengeHeader'
+        - $ref: '#/components/parameters/SignatureHeader'
+      responses:
+        '200':
+          description: Delegation is `revoked`
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DelegationView' }
+        '401': { $ref: '#/components/responses/BadSignature' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /revoke-all:
+    post:
+      tags: [Delegations]
+      summary: Revoke every delegation owned by the caller
+      description: '**Signed.** Emergency revocation (FR-035). Destroys all authority shares of the owner.'
+      parameters:
+        - $ref: '#/components/parameters/ChallengeHeader'
+        - $ref: '#/components/parameters/SignatureHeader'
+      responses:
+        '200':
+          description: Result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revokedCount]
+                properties:
+                  revokedCount: { type: integer, minimum: 0 }
+        '401': { $ref: '#/components/responses/BadSignature' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /unlock:
+    post:
+      tags: [Unlock]
+      summary: Release the authority share to the delegate's device
+      description: |
+        Requires a delegate device session and a challenge obtained with `purpose = unlock`. The signature is
+        ECDSA P-256 / SHA-256 (P1363) over
+        `"keystone/v1/unlock" || challenge(32) || delegation_id(16) || device_id(16)`.
+
+        On success the authority share is returned **encrypted to the device's key-agreement public key**
+        (ECIES, SEC-018) with AAD `"KSR1" || delegation_id || device_id`, valid for `ttlSeconds`. A request that
+        arrives before the previous release has expired is a refresh and does not count against the use limit
+        (FR-038, ADR-013).
+
+        All failures return the uniform `403 denied` response, with padded response time.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UnlockRequest' }
+      responses:
+        '200':
+          description: Share released
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UnlockResponse' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /audit/events:
+    post:
+      tags: [Audit]
+      summary: Report autofill events (delegate)
+      description: |
+        Batch upload of `FILL` events queued on the delegate device (FR-051). Only the type `FILL` is accepted
+        from clients. Event ids make uploads idempotent. Events never contain secrets.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AuditBatchRequest' }
+      responses:
+        '202':
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [accepted]
+                properties:
+                  accepted: { type: integer, minimum: 0 }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /audit:
+    get:
+      tags: [Audit]
+      summary: Read the audit log (owner)
+      description: Append-only log of events for the owner's delegations (FR-050, FR-052, FR-053), newest first.
+      parameters:
+        - name: delegationId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: type
+          in: query
+          schema: { $ref: '#/components/schemas/AuditEventType' }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of events
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuditPage' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Device session token from `POST /auth/token`. Short-lived.
+    bootstrapAuth:
+      type: http
+      scheme: bearer
+      description: Bootstrap token (scope `device_registration`) from `POST /accounts` or `POST /auth/login`. Accepted only by `POST /devices`.
+
+  parameters:
+    DelegationId:
+      name: delegationId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    DeviceId:
+      name: deviceId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    ChallengeHeader:
+      name: X-KS-Challenge
+      in: header
+      required: true
+      description: Single-use challenge issued with `purpose = op` (Base64url, 32 bytes).
+      schema: { $ref: '#/components/schemas/Challenge' }
+    SignatureHeader:
+      name: X-KS-Signature
+      in: header
+      required: true
+      description: ECDSA P-256 / SHA-256 signature over the signed-operation message (Base64url, 64 bytes P1363).
+      schema: { $ref: '#/components/schemas/Signature' }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+    Cursor:
+      name: cursor
+      in: query
+      description: Opaque cursor from the previous page's `nextCursor`.
+      schema: { type: string, maxLength: 256 }
+
+  responses:
+    BadRequest:
+      description: Malformed or invalid request
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { code: bad_request, message: The request is not valid. }
+    Unauthenticated:
+      description: Missing, expired, or invalid session or credentials
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { code: unauthenticated, message: Sign in again. }
+    BadSignature:
+      description: Missing or invalid operation signature or challenge
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { code: bad_signature, message: The request could not be verified. }
+    NotFound:
+      description: No such resource, or the caller has no right to it
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { code: not_found, message: Not found. }
+    Conflict:
+      description: Invalid state transition or duplicate resource
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { code: conflict, message: That action isn't possible in the current state. }
+    Denied:
+      description: Uniform unlock denial. The same response is returned whatever the cause.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { code: denied, message: Access isn't available right now. }
+    RateLimited:
+      description: Too many requests
+      headers:
+        Retry-After:
+          description: Seconds until the caller may retry
+          schema: { type: integer, minimum: 1 }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { code: rate_limited, message: Too many attempts. }
+
+  schemas:
+    Base64Url:
+      type: string
+      pattern: '^[A-Za-z0-9_-]+$'
+      description: Base64url without padding.
+    Challenge:
+      type: string
+      pattern: '^[A-Za-z0-9_-]{43}$'
+      description: 32 random bytes, Base64url (43 characters).
+    Signature:
+      type: string
+      pattern: '^[A-Za-z0-9_-]{86}$'
+      description: ECDSA P-256 signature, IEEE P1363 (r then s, 64 bytes), Base64url (86 characters).
+    PublicKey:
+      type: string
+      pattern: '^[A-Za-z0-9_-]{87}$'
+      description: Uncompressed P-256 point (0x04, X, Y; 65 bytes), Base64url (87 characters).
+    Share:
+      type: string
+      pattern: '^[A-Za-z0-9_-]{43}$'
+      description: 32-byte key share, Base64url (43 characters).
+    Fingerprint:
+      type: string
+      pattern: '^([0-9a-f]{4}-){7}[0-9a-f]{4}$'
+      description: |
+        First 16 bytes of SHA-256(`signPub` || `agreePub`), lowercase hex in eight groups of four, for the
+        owner to compare out of band with the delegate's screen.
+      example: 3fa9-81c2-07de-4b15-9ad0-62e8-c3f1-5a77
+    PairingCode:
+      type: string
+      pattern: '^[0-9A-HJKMNP-TV-Z]{8}$'
+      description: Eight characters, Crockford Base32 (no I, L, O, U), 40 bits.
+      example: 7K3QX9MD
+
+    DelegationState:
+      type: string
+      enum: [pending, active, suspended, expired, revoked]
+      description: |
+        Allowed transitions: pending to active, revoked, expired; active to suspended, expired, revoked;
+        suspended to revoked, expired. `expired` and `revoked` are terminal.
+
+    AuditEventType:
+      type: string
+      enum:
+        - DELEGATION_CREATED
+        - DELEGATION_ACTIVATED
+        - PAIRING_FAILED
+        - UNLOCK_REQUESTED
+        - UNLOCK_GRANTED
+        - UNLOCK_DENIED
+        - FILL
+        - DELEGATION_EXPIRED
+        - DELEGATION_REVOKED
+        - DELEGATE_DEVICE_CHANGED
+
+    RegisterAccountRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+        password:
+          type: string
+          minLength: 12
+          maxLength: 256
+          writeOnly: true
+          description: Account password. Stored server-side only as an Argon2id hash. Unrelated to any vault master password.
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, maxLength: 256, writeOnly: true }
+
+    BootstrapSession:
+      type: object
+      required: [accountId, accessToken, expiresInSeconds]
+      properties:
+        accountId: { type: string, format: uuid }
+        accessToken: { type: string, description: 'Opaque token, scope device_registration.' }
+        expiresInSeconds: { type: integer, example: 600 }
+
+    RegisterDeviceRequest:
+      type: object
+      required: [signPub, agreePub]
+      properties:
+        signPub: { $ref: '#/components/schemas/PublicKey' }
+        agreePub: { $ref: '#/components/schemas/PublicKey' }
+        replacesDeviceId:
+          type: string
+          format: uuid
+          description: Declares this device as a replacement. The named device is revoked and delegate-side delegations are suspended.
+
+    DeviceView:
+      type: object
+      required: [deviceId, accountId, signPub, agreePub, fingerprint, registeredAt]
+      properties:
+        deviceId: { type: string, format: uuid }
+        accountId: { type: string, format: uuid }
+        signPub: { $ref: '#/components/schemas/PublicKey' }
+        agreePub: { $ref: '#/components/schemas/PublicKey' }
+        fingerprint: { $ref: '#/components/schemas/Fingerprint' }
+        registeredAt: { type: string, format: date-time }
+        revokedAt: { type: string, format: date-time, nullable: true }
+
+    ChallengeRequest:
+      type: object
+      required: [purpose]
+      properties:
+        purpose: { type: string, enum: [auth, unlock, op] }
+        deviceId:
+          type: string
+          format: uuid
+          description: Required when `purpose = auth` (no session exists yet). Ignored otherwise; the session's device is used.
+        delegationId:
+          type: string
+          format: uuid
+          description: Required when `purpose = unlock`.
+
+    ChallengeResponse:
+      type: object
+      required: [challenge, expiresInSeconds]
+      properties:
+        challenge: { $ref: '#/components/schemas/Challenge' }
+        expiresInSeconds: { type: integer, example: 60 }
+
+    TokenRequest:
+      type: object
+      required: [deviceId, challenge, signature]
+      properties:
+        deviceId: { type: string, format: uuid }
+        challenge: { $ref: '#/components/schemas/Challenge' }
+        signature: { $ref: '#/components/schemas/Signature' }
+
+    TokenResponse:
+      type: object
+      required: [accessToken, expiresInSeconds]
+      properties:
+        accessToken: { type: string }
+        expiresInSeconds: { type: integer, example: 900 }
+
+    LookupResponse:
+      type: object
+      required: [accountId, deviceId, signPub, agreePub, fingerprint]
+      properties:
+        accountId: { type: string, format: uuid }
+        deviceId: { type: string, format: uuid }
+        signPub: { $ref: '#/components/schemas/PublicKey' }
+        agreePub: { $ref: '#/components/schemas/PublicKey' }
+        fingerprint: { $ref: '#/components/schemas/Fingerprint' }
+
+    CreateDelegationRequest:
+      type: object
+      required: [fileId, delegateId, delegateDeviceId, shareTtlSeconds, authorityShare, pairingCode]
+      properties:
+        fileId:
+          type: string
+          format: uuid
+          description: The `file_id` inside the `.identity` file. Must be unique.
+        delegateId: { type: string, format: uuid }
+        delegateDeviceId: { type: string, format: uuid }
+        expiresAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: Absolute expiry. Must be in the future when provided.
+        useLimit:
+          type: integer
+          minimum: 1
+          nullable: true
+          description: Maximum number of unlock sessions. Refreshes within a release's lifetime do not count.
+        shareTtlSeconds:
+          type: integer
+          minimum: 60
+          maximum: 900
+          default: 300
+          description: Lifetime of each released share. Bounds the exposure window after revocation (SEC-011).
+        authorityShare: { $ref: '#/components/schemas/Share' }
+        pairingCode: { $ref: '#/components/schemas/PairingCode' }
+
+    DelegationView:
+      type: object
+      required: [id, fileId, ownerId, delegateId, delegateDeviceId, state, shareTtlSeconds, useCount, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        fileId: { type: string, format: uuid }
+        ownerId: { type: string, format: uuid }
+        delegateId: { type: string, format: uuid }
+        delegateDeviceId: { type: string, format: uuid }
+        state: { $ref: '#/components/schemas/DelegationState' }
+        expiresAt: { type: string, format: date-time, nullable: true }
+        useLimit: { type: integer, nullable: true }
+        useCount: { type: integer, minimum: 0 }
+        shareTtlSeconds: { type: integer }
+        pairingExpiresAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: Present while the state is `pending`. Visible to the owner only.
+        createdAt: { type: string, format: date-time }
+        endedAt: { type: string, format: date-time, nullable: true }
+
+    DelegationDetail:
+      allOf:
+        - $ref: '#/components/schemas/DelegationView'
+        - type: object
+          required: [ownerSignPub]
+          properties:
+            ownerSignPub:
+              allOf:
+                - $ref: '#/components/schemas/PublicKey'
+              description: The owner's registered signing public key, the trust anchor for the file signature (SEC-019, ADR-010).
+
+    DelegationPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/DelegationView' }
+        nextCursor: { type: string, nullable: true }
+
+    RedeemRequest:
+      type: object
+      required: [code]
+      properties:
+        code: { $ref: '#/components/schemas/PairingCode' }
+
+    UnlockRequest:
+      type: object
+      required: [delegationId, challenge, signature]
+      properties:
+        delegationId: { type: string, format: uuid }
+        challenge: { $ref: '#/components/schemas/Challenge' }
+        signature: { $ref: '#/components/schemas/Signature' }
+
+    UnlockResponse:
+      type: object
+      required: [ephemeralPub, nonce, ciphertext, ttlSeconds, serverTime]
+      description: ECIES envelope holding the authority share, encrypted to the requesting device's key-agreement key.
+      properties:
+        ephemeralPub: { $ref: '#/components/schemas/PublicKey' }
+        nonce:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{16}$'
+          description: 12-byte AES-GCM nonce, Base64url.
+        ciphertext:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{64}$'
+          description: 32-byte share plus 16-byte tag (48 bytes), Base64url.
+        ttlSeconds: { type: integer, example: 300 }
+        serverTime: { type: string, format: date-time }
+
+    AuditEventDto:
+      type: object
+      required: [id, delegationId, type, occurredAt]
+      properties:
+        id: { type: string, format: uuid }
+        delegationId: { type: string, format: uuid }
+        type: { $ref: '#/components/schemas/AuditEventType' }
+        deviceId: { type: string, format: uuid, nullable: true }
+        occurredAt: { type: string, format: date-time }
+
+    AuditBatchRequest:
+      type: object
+      required: [events]
+      properties:
+        events:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            type: object
+            required: [id, delegationId, type, occurredAt]
+            properties:
+              id: { type: string, format: uuid, description: Client-generated id for idempotent upload. }
+              delegationId: { type: string, format: uuid }
+              type: { type: string, enum: [FILL] }
+              occurredAt:
+                type: string
+                format: date-time
+                description: Device time, informational. The server records its own receipt time.
+
+    AuditPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/AuditEventDto' }
+        nextCursor: { type: string, nullable: true }
+
+    ErrorResponse:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          enum:
+            - bad_request
+            - unauthenticated
+            - bad_signature
+            - forbidden
+            - denied
+            - not_found
+            - conflict
+            - rate_limited
+            - internal
+        message: { type: string, description: User-safe text. Never contains cryptographic detail. }
+        requestId: { type: string, description: Server request id for support. }
+
+security:
+  - bearerAuth: []

@@ -1,0 +1,60 @@
+name: Bug report
+description: Something does not behave as specified
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not include real credentials, tokens, key material, or `.identity` files in this report.
+        For security vulnerabilities, use the private reporting link instead.
+  - type: input
+    id: requirement
+    attributes:
+      label: Requirement ID
+      description: The requirement the behaviour violates, if known (for example FR-034).
+      placeholder: FR-034
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - core/crypto
+        - core/identity-format
+        - core/protocol
+        - Authority backend
+        - Android app (owner mode)
+        - Android app (delegate mode)
+        - Autofill service
+        - Demo site
+        - Documentation
+    validations:
+      required: true
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Severity
+      description: See the test plan, section 2.5.
+      options:
+        - 1 Critical (secret disclosure, authentication bypass, revocation failure)
+        - 2 High (a Must requirement fails, data loss, crash in a main flow)
+        - 3 Medium
+        - 4 Low
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected and actual behaviour
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Device model and Android version, or JVM and OS.

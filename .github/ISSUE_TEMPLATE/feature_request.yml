@@ -1,0 +1,32 @@
+name: Feature or change request
+description: Propose a new capability or a change to the design
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or need
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+    validations:
+      required: true
+  - type: input
+    id: requirements
+    attributes:
+      label: Related requirements
+      placeholder: FR-038, SEC-011
+  - type: checkboxes
+    id: impact
+    attributes:
+      label: Documents likely affected
+      options:
+        - label: SRS
+        - label: Threat model
+        - label: Crypto design or format spec
+        - label: HLD or LLD
+        - label: OpenAPI
+        - label: Needs an ADR
