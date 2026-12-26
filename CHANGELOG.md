@@ -16,7 +16,8 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - Authority API specification in OpenAPI 3.0 (`docs/api/openapi.yaml`).
 - Architecture decision records ADR-001 to ADR-013 (`docs/adr/`).
 - Repository scaffolding: licence, contribution guide, security policy, CI workflows, issue and pull request templates.
+- Gradle build and the `core/crypto` library with known-answer tests and a 90% line coverage gate.
 
 ### Notes
 
-- No implementation code yet. The next milestone is the pure-JVM crypto and file-format libraries with their tests (LLD section 15, steps 1 to 3).
+- Next: the `.identity` format and protocol libraries (LLD section 15, steps 2 and 3).

@@ -184,7 +184,7 @@ sealed interface RecordOpenResult {
 }
 ```
 
-`seal` and `open` take the owner id (file or vault id) as part of a `RecordScope` instance; the sketch above omits it for brevity: the real type is `data class RecordScope(val kind: Kind, val ownerId: ByteArray)`.
+`seal` and `open` take the owner id (file or vault id) as part of a `RecordScope` instance; the sketch above omits it for brevity: the real type is `class RecordScope(val kind: Kind, val ownerId: ByteArray, val versionMajor: Byte = 1, val versionMinor: Byte = 0)`.
 
 **Padding** (`Padding.pad(data): ByteArray`, `Padding.unpad(padded): ByteArray?`): `u32(len) ‖ data ‖ zeros` to a multiple of 256. `unpad` returns `null` if the declared length exceeds the buffer or any pad byte is non-zero.
 
@@ -209,7 +209,7 @@ class Ecies(private val aead: Aead, private val hkdf: Hkdf, private val rng: Sec
 }
 ```
 
-`seal` and `open` derive `wrap_key = HKDF(salt, Z, Ctx.WRAP ‖ e_pub ‖ recipientPub)`. `seal` validates that `recipientPub` is a point on the curve (reject infinity and invalid points) before use. The ephemeral private key is a local variable, zeroed and dropped. `open` also validates `ephemeralPub`.
+`seal` and `open` derive `wrap_key = HKDF(salt, Z, Ctx.WRAP ‖ e_pub ‖ recipientPub)`. `seal` validates that `recipientPub` is a point on the curve (reject infinity and invalid points) before use. The ephemeral private key is a local variable and is dropped after use (JCA gives no reliable way to zero it). `open` also validates `ephemeralPub`.
 
 `SignatureVerifier` rejects signatures that are not exactly 64 bytes, and rejects `r = 0` or `s = 0` and values `>= n`.
 
@@ -221,7 +221,8 @@ class VaultHeader(
     val vkWrappedByPassword: SealedBox, val vkWrappedByBiometric: SealedBox? )
 
 class VaultCrypto(kdf: PasswordKdf, aead: Aead, rng: SecureRandom) {
-    fun createVault(password: CharArray): Pair<VaultHeader, SecretBytes /*VK, caller closes*/>
+    fun createVault(password: CharArray, params: Argon2idParams = Argon2idParams.DEFAULT):
+        Pair<VaultHeader, SecretBytes /*VK, caller closes*/>
     fun unlockWithPassword(header: VaultHeader, password: CharArray): SecretBytes?     // null = wrong password
     fun changePassword(header: VaultHeader, old: CharArray, new: CharArray): VaultHeader?
     fun rewrapParams(header: VaultHeader, password: CharArray, newParams: Argon2idParams): VaultHeader?
