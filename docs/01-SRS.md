@@ -13,9 +13,11 @@
 ## 1. Introduction
 
 ### 1.1 Purpose
+
 This document specifies the functional and non-functional requirements of Keystone, a system that lets an identity owner delegate the *use* of credentials without disclosing them.
 
 ### 1.2 Scope
+
 Keystone comprises three subsystems:
 
 | Subsystem | Description |
@@ -25,6 +27,7 @@ Keystone comprises three subsystems:
 | **`.identity` format** | Platform-independent encrypted container specification. |
 
 ### 1.3 Definitions
+
 See the glossary in `00-vision-scope.md`.
 
 ### 1.4 Requirement conventions
@@ -74,6 +77,7 @@ flowchart LR
 - Biometric hardware recommended; device credential fallback allowed.
 
 ### 2.4 Assumptions and dependencies
+
 As in `00-vision-scope.md` section 8 (A1 to A4). Additionally: the delegate has already registered a Keystone account and device.
 
 ### 2.5 Use case overview
@@ -108,6 +112,7 @@ flowchart LR
 ### 2.6 Use case specifications
 
 #### UC-01 Register account and device
+
 | | |
 |---|---|
 | Actors | Owner, Delegate |
@@ -117,6 +122,7 @@ flowchart LR
 | Alternate | Email already used: error shown. |
 
 #### UC-02 Create vault
+
 | | |
 |---|---|
 | Actor | Owner |
@@ -125,6 +131,7 @@ flowchart LR
 | Postcondition | Vault exists on the device only. |
 
 #### UC-03 Manage credentials
+
 | | |
 |---|---|
 | Actor | Owner |
@@ -133,6 +140,7 @@ flowchart LR
 | Postcondition | Encrypted vault updated. |
 
 #### UC-04 Export identity file
+
 | | |
 |---|---|
 | Actor | Owner |
@@ -141,9 +149,11 @@ flowchart LR
 | Postcondition | File exists; Authority holds its share; delegation is `pending`. |
 
 #### UC-05 Export subset file
+
 Same as UC-04, but the owner first selects a subset of credentials. Only those are re-encrypted under the new file key. The file contains no data about excluded credentials.
 
 #### UC-06 Grant delegation
+
 | | |
 |---|---|
 | Actors | Owner, Authority |
@@ -152,6 +162,7 @@ Same as UC-04, but the owner first selects a subset of credentials. Only those a
 | Postcondition | Delegation `active` with its policy. |
 
 #### UC-07 Revoke delegation (kill switch)
+
 | | |
 |---|---|
 | Actors | Owner, Authority |
@@ -161,9 +172,11 @@ Same as UC-04, but the owner first selects a subset of credentials. Only those a
 | Notes | Cannot retract any key material already released and cached. See SEC-011. |
 
 #### UC-08 Review audit log
+
 Owner views a chronological list: delegate, credential, action (unlock requested, granted, denied, fill performed, revoked), timestamp, device.
 
 #### UC-09 Import identity file
+
 | | |
 |---|---|
 | Actor | Delegate |
@@ -172,6 +185,7 @@ Owner views a chronological list: delegate, credential, action (unlock requested
 | Alternate | Corrupt or tampered file: rejected with a clear error. |
 
 #### UC-10 Unlock for use
+
 | | |
 |---|---|
 | Actors | Delegate, Authority |
@@ -181,6 +195,7 @@ Owner views a chronological list: delegate, credential, action (unlock requested
 | Alternate | Revoked or expired: access denied and an audit event written. |
 
 #### UC-11 Autofill login
+
 | | |
 |---|---|
 | Actor | Delegate |
