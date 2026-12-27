@@ -2,7 +2,7 @@
 
 Reference data for the cryptographic and format tests. **Test use only.**
 
-Contents (`signing-strings.json` arrives with `core/protocol`):
+Contents:
 
 | File | Purpose |
 |---|---|

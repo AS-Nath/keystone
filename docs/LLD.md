@@ -63,7 +63,7 @@ keystone/
 |---|---|
 | `core/crypto` | JDK, Bouncy Castle (`bcprov`) |
 | `core/identity-format` | `core/crypto`, kotlinx.serialization (record payloads, ADR-015), JDK |
-| `core/protocol` | `core/crypto` (types only), kotlinx.serialization |
+| `core/protocol` | `core/crypto`, kotlinx.serialization |
 | `android/core-security` | `core/crypto`, AndroidX Biometric |
 | `android/core-database` | Room, `core/crypto` (types only) |
 | `android/core-network` | `core/protocol`, OkHttp, Retrofit |
@@ -382,7 +382,7 @@ The parser has no recursion, no dynamic allocation sized by an unvalidated field
 
 ### 6.1 DTO conventions
 
-All DTOs are `@Serializable` data classes. Binary fields are `String` (Base64url). UUIDs are `String`. Timestamps are ISO-8601 UTC strings. Unknown JSON keys are ignored on read; required keys missing are errors.
+All DTOs are `@Serializable`. Those without secrets or tokens are data classes; the rest are plain classes, so `toString()` cannot print them. Request bodies with secrets are written by the client through `SecretBodies` (ADR-016). `docs/api/openapi.yaml` is the authority on the field list; section 6.3 shows the main ones. Binary fields are `String` (Base64url). UUIDs are `String`. Timestamps are ISO-8601 UTC strings. Unknown JSON keys are ignored on read; required keys missing are errors.
 
 ### 6.2 Signing strings
 

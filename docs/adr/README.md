@@ -21,6 +21,7 @@ Each file records one significant decision: the context that forced it, the deci
 | [ADR-013](ADR-013-refresh-does-not-consume-use-limit.md) | Share refreshes within the TTL do not consume the use limit | Accepted |
 | [ADR-014](ADR-014-bouncy-castle-for-argon2id-and-hkdf.md) | Bouncy Castle for Argon2id and HKDF; replaces the library choice in ADR-004 | Accepted |
 | [ADR-015](ADR-015-passwords-outside-json.md) | Passwords are framed outside the record JSON | Accepted |
+| [ADR-016](ADR-016-secrets-in-request-bodies.md) | Secrets in request bodies are written as bytes by the client | Accepted |
 
 ## Conventions
 

@@ -19,7 +19,8 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - Gradle build and the `core/crypto` library with known-answer tests and a 90% line coverage gate.
 - The `core/identity-format` builder, parser and record payloads, with a golden test vector.
 - Record passwords are stored outside the JSON so that they can be wiped (ADR-015).
+- The `core/protocol` library: API types, signed messages and reference vectors (ADR-016).
 
 ### Notes
 
-- Next: the protocol library (LLD section 15, step 3).
+- Next: the Authority backend (LLD section 15).
