@@ -33,3 +33,7 @@ Thumbs.db
 
 # Kotlin
 .kotlin/
+
+# Identity files never belong in the repository, except the test vectors.
+*.identity
+!docs/test-vectors/*.identity

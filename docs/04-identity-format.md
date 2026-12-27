@@ -157,9 +157,16 @@ total length rounded up to a multiple of 256 bytes
 
 On decryption the reader MUST check that the declared `len(data)` fits and that all pad bytes are zero.
 
-**Plaintext payload** (`data`) is a UTF-8 JSON object.
+**Plaintext payload** (`data`), see ADR-015:
 
-Credential record:
+```
+u16(secret_len) ‖ secret ‖ UTF-8 JSON object
+```
+
+For a credential record, `secret` is the password: 0 to 1024 bytes, copied as is. It is never part of the JSON, so
+a reader can move it straight into a wipeable buffer. For the meta record `secret_len` MUST be 0.
+
+Credential JSON:
 
 ```json
 {
@@ -167,7 +174,6 @@ Credential record:
   "type": "credential",
   "label": "Dad's bank",
   "username": "magic.dad",
-  "password": "••••••••",
   "target": {
     "kind": "android_package",
     "value": "com.example.bank",
@@ -183,7 +189,6 @@ Credential record:
 | `type` | `"credential"` or `"meta"` |
 | `label` | Display name shown to the delegate. Max 128 UTF-8 bytes |
 | `username` | Max 256 bytes |
-| `password` | Max 1024 bytes. Never displayed by delegate mode (FR-046) |
 | `target.kind` | `"android_package"` or `"web_domain"` |
 | `target.value` | Package name, or registrable domain (no scheme or path) |
 | `target.cert_sha256` | For `android_package`: allowed signing-certificate hashes. Used by the matcher (threat model TM-1, AT-08) |
@@ -235,7 +240,7 @@ The file is **untrusted input**. Parsing happens before any signature is verifie
 | Limit | Value |
 |---|---|
 | Maximum file size | 8 MiB |
-| Maximum `RECORD` sections | 1,000 |
+| Maximum `RECORD` sections | 1,000, including the meta record |
 | Maximum single record `length` | 17,000 bytes (16 KiB plaintext, padding, tag, and framing) |
 | Maximum non-critical sections | 16 |
 
@@ -310,7 +315,7 @@ The codec performs **only** structural parsing. Signature verification, unwrappi
 
 | Test class | Cases |
 |---|---|
-| Round trip | Serialize then parse for 0, 1, 10, 1,000 records; maximum-size fields |
+| Round trip | Serialize then parse for 0, 1, 10, 999 credentials plus the meta record; maximum-size fields |
 | Golden vectors | A fixed-key reference file checked into `docs/test-vectors/` with expected hash and decrypted content |
 | Truncation | Truncate at every byte offset of a valid file. Every case MUST fail cleanly |
 | Bit flips | Flip each byte of a valid file in turn (preamble, headers, nonce, ciphertext, tag, signature). Every case MUST be rejected |

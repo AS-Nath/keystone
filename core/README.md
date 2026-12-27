@@ -8,6 +8,6 @@ Pure Kotlin/JVM libraries with no Android dependencies. They are shared by the A
 | `identity-format/` | Strict parser and builder for `.identity` files | `docs/04-identity-format.md`, `LLD.md` section 5 |
 | `protocol/` | API DTOs and canonical signing strings | `docs/api/openapi.yaml`, `LLD.md` section 6 |
 
-Status: `crypto/` is implemented (LLD section 15, step 1). `identity-format/` and `protocol/` are not started.
+Status: `crypto/` is implemented (LLD section 15, step 1). `identity-format/` is implemented (step 2). `protocol/` is not started.
 
 Rule: nothing in `core/` may import `android.*` or any application module. CI enforces this.

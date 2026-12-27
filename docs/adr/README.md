@@ -14,12 +14,13 @@ Each file records one significant decision: the context that forced it, the deci
 | [ADR-006](ADR-006-polling-over-fcm-for-mvp.md) | Polling instead of Firebase Cloud Messaging for the MVP | Accepted |
 | [ADR-007](ADR-007-rebinding-by-reexport.md) | Re-binding after a delegate's device change by re-export | Accepted |
 | [ADR-008](ADR-008-fail-closed-when-authority-unreachable.md) | Fail closed when the Authority is unreachable | Accepted |
-| [ADR-009](ADR-009-json-payloads-with-padding.md) | JSON record payloads with length-hiding padding | Accepted |
+| [ADR-009](ADR-009-json-payloads-with-padding.md) | JSON record payloads with length-hiding padding | Accepted, amended by ADR-015 |
 | [ADR-010](ADR-010-owner-signs-whole-file.md) | Owner signs the whole file; embedded owner key is display-only | Accepted |
 | [ADR-011](ADR-011-no-certificate-pinning-in-mvp.md) | No certificate pinning in the MVP | Accepted |
 | [ADR-012](ADR-012-time-bound-keystore-authentication.md) | Time-bound Keystore authentication (10-second window) | Accepted |
 | [ADR-013](ADR-013-refresh-does-not-consume-use-limit.md) | Share refreshes within the TTL do not consume the use limit | Accepted |
 | [ADR-014](ADR-014-bouncy-castle-for-argon2id-and-hkdf.md) | Bouncy Castle for Argon2id and HKDF; replaces the library choice in ADR-004 | Accepted |
+| [ADR-015](ADR-015-passwords-outside-json.md) | Passwords are framed outside the record JSON | Accepted |
 
 ## Conventions
 

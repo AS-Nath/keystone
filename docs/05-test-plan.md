@@ -111,7 +111,7 @@ Severity 1 defects block any demo or merge until fixed, and each gets a regressi
 
 | ID | Test | Expected result | Verifies |
 |---|---|---|---|
-| TC-FMT-01 | Build then parse for 0, 1, 10, and 1,000 records, including maximum-size fields | Parsed equals built | FR-020, FR-027 |
+| TC-FMT-01 | Build then parse for 0, 1, 10, and 999 credentials (plus the meta record), including maximum-size fields | Parsed equals built | FR-020, FR-027 |
 | TC-FMT-02 | Golden vector: parse the checked-in reference file and decrypt with fixed keys | Hash and contents match expected | FR-027, NFR-033 |
 | TC-FMT-03 | Truncate a valid file at every byte offset | Every case returns `Malformed`, none crash | FR-025 |
 | TC-FMT-04 | Flip each byte of a valid file in turn, then parse and verify signature | Every case rejected at parse or at signature verification | FR-025, SEC-019 |

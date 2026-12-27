@@ -18,3 +18,4 @@ dependencyResolutionManagement {
 rootProject.name = "keystone"
 
 include(":core:crypto")
+include(":core:identity-format")

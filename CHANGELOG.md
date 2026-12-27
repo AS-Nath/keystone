@@ -17,7 +17,9 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - Architecture decision records ADR-001 to ADR-013 (`docs/adr/`).
 - Repository scaffolding: licence, contribution guide, security policy, CI workflows, issue and pull request templates.
 - Gradle build and the `core/crypto` library with known-answer tests and a 90% line coverage gate.
+- The `core/identity-format` builder, parser and record payloads, with a golden test vector.
+- Record passwords are stored outside the JSON so that they can be wiped (ADR-015).
 
 ### Notes
 
-- Next: the `.identity` format and protocol libraries (LLD section 15, steps 2 and 3).
+- Next: the protocol library (LLD section 15, step 3).

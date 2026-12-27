@@ -62,7 +62,7 @@ keystone/
 | Module | May depend on |
 |---|---|
 | `core/crypto` | JDK, Bouncy Castle (`bcprov`) |
-| `core/identity-format` | `core/crypto` (types only), JDK |
+| `core/identity-format` | `core/crypto`, kotlinx.serialization (record payloads, ADR-015), JDK |
 | `core/protocol` | `core/crypto` (types only), kotlinx.serialization |
 | `android/core-security` | `core/crypto`, AndroidX Biometric |
 | `android/core-database` | Room, `core/crypto` (types only) |
@@ -317,6 +317,7 @@ class WrappedShare(val ephemeralPub: ByteArray, val nonce: ByteArray, val cipher
 class EncryptedRecord(val recordId: ByteArray, val nonce: ByteArray, val ciphertextAndTag: ByteArray)
 
 class ParsedIdentityFile(
+    val versionMajor: Byte, val versionMinor: Byte,   // both are bound into each record's AAD
     val info: FileInfo, val ownerKey: ByteArray, val wrappedShare: WrappedShare,
     val records: List<EncryptedRecord>, val signature: ByteArray,
     val signedBytes: ByteArray        // exact slice covered by the signature, Ctx.FILE_SIG excluded
@@ -361,7 +362,7 @@ parse(bytes):
     require pos + 6 <= size                         else TRUNCATED_SECTION
     type = u16(pos); len = u32(pos+2) as Long       // never as Int
     require len <= size - pos - 6                   else TRUNCATED_SECTION  (overflow-safe)
-    if type in 0x8000..0xFFFE: count++; skip; continue   // non-critical, bounded by MAX_NONCRITICAL
+    if type in 0x8000..0xFFFE: count++; pos += 6 + len; continue   // non-critical, bounded by MAX_NONCRITICAL
     check type against expected order and exact length for fixed sections
     RECORD: require len in 32+16 .. MAX_RECORD_SECTION; ct_len == len - 32; no allocation before this passes
     record section start offsets so signedBytes = bytes[0 until signatureSectionStart]
