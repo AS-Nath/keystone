@@ -2,7 +2,7 @@
 kotlin = "2.4.21"
 bouncycastle = "1.87"
 junit = "5.14.5"
-serialization = "1.12.0"
+serialization = "1.13.0"
 
 [libraries]
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
