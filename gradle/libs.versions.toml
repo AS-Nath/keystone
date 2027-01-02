@@ -1,5 +1,5 @@
 [versions]
-kotlin = "2.4.21"
+kotlin = "2.5.0"
 bouncycastle = "1.87"
 junit = "5.14.5"
 serialization = "1.12.0"
